@@ -95,3 +95,51 @@ specifically to close that gap under test.
 | `test_rejected_configuration_preserves_valid_config` | HostAP rejects invalid `master_pref`/`cluster_id` settings while keeping the previously accepted configuration |
 | `test_failed_start_recovery` | A driver-refused start (unsupported dual-band) delivers no stray cluster event and a retry with supported settings succeeds |
 | `test_sta_reregistration_preserves_nan` | STA interface down/up churn does not disturb an active NAN context or its cluster |
+
+
+## Message sequence chart
+
+The chart below traces `test_start_cluster_stop_restart` across every layer
+the test actually exercises: the `net_mgmt` request, HostAP's NAN command
+dispatch, the hostap-side driver wrapper (`driver_zephyr.c`), the new
+`hwsim` NAN ops (`wifi_hwsim_supp.c`), the eloop timer that models the
+cluster event, and the `NAN_STATUS` string the test polls.
+
+```mermaid
+sequenceDiagram
+    participant Test as Test<br/>(ztest main.c)
+    participant NM as net_mgmt /<br/>wifi_nm
+    participant NAN as wpa_supplicant<br/>NAN ctx (nan.c)
+    participant Drv as driver_zephyr.c /<br/>wifi_hwsim_supp.c
+    participant Eloop as HostAP eloop<br/>(timer)
+    participant Status as NAN_STATUS string<br/>(nmi=/cluster_id=)
+
+    Note over NM,Eloop: One-time setup on admin-up - nan_add_handler() &rarr; wpa_supplicant_add_iface()<br/>&rarr; wpa_supplicant_driver_init() &rarr; wpa_drv_zep_get_mac_addr() &rarr; wpas_nan_init() sets nan.nmi_addr
+
+    Test->>NM: net_mgmt(NET_REQUEST_WIFI_NAN, NAN_OP_START)
+    NM->>NAN: NAN_START ctrl command
+    NAN->>Drv: wpa_drv_zep_nan_start()
+    Drv->>Eloop: eloop_register_timeout(CLUSTER_EVENT_DELAY_MS, hwsim_nan_cluster_join)
+    Drv-->>NAN: return 0 (OK)
+    NAN-->>NM: return 0 (OK)
+    NM-->>Test: NAN_START returns OK
+
+    Note over Eloop: delay elapses - CONFIG_WIFI_HWSIM_NAN_CLUSTER_EVENT_DELAY_MS (200ms in test prj.conf)
+    Eloop->>Drv: timeout fires, calls hwsim_nan_cluster_join()
+    Drv->>NAN: wpa_supplicant_event(EVENT_NAN_CLUSTER_JOIN) reports cluster formed
+    Note over NAN: nan.c updates nan_started=1, cluster_id = locally-generated cluster MAC
+
+    Test->>NM: poll via net_mgmt(NET_REQUEST_WIFI_NAN, NAN_OP_STATUS)
+    NM->>NAN: NAN_STATUS ctrl command
+    NAN->>Status: writes nan_started, nmi and cluster_id fields
+    Status-->>NAN: status string
+    NAN-->>NM: status string
+    NM-->>Test: match confirms cluster join observed
+
+    Test->>NM: net_mgmt(NET_REQUEST_WIFI_NAN, NAN_OP_STOP)
+    NM->>NAN: NAN_STOP ctrl command
+    NAN->>Drv: wpa_drv_zep_nan_stop()
+    Drv-->>Eloop: eloop_cancel_timeout() (if still pending)
+    Note over NAN: nan_started=0, subsequent NAN_STATUS no longer reports a cluster_id
+```
+
