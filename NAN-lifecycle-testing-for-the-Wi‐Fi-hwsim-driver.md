@@ -96,6 +96,28 @@ specifically to close that gap under test.
 | `test_failed_start_recovery` | A driver-refused start (unsupported dual-band) delivers no stray cluster event and a retry with supported settings succeeds |
 | `test_sta_reregistration_preserves_nan` | STA interface down/up churn does not disturb an active NAN context or its cluster |
 
+## Source coverage
+
+Coverage below is from the `native_sim` ZTEST run
+(`west twister -p native_sim -T zephyr/tests/drivers/wifi/hwsim_nan -C
+--coverage-tool gcovr --coverage-basedir .`, run from the workspace root so
+both the `zephyr/` tree and the sibling `modules/lib/hostap` checkout are in
+scope). It is line coverage from `twister-out/coverage.json`, not branch
+coverage.
+
+| File | Lines covered | Note |
+|---|---|---|
+| `modules/hostap/src/supp_main.c` | 247/387 (63.8%) | `add_interface()`/`del_interface()`/`nan_add_handler()` paths added or touched by commit 1 |
+| `drivers/wifi/hwsim/wifi_hwsim_supp.c` | 115/443 (26.0%) | New `hwsim` NAN ops from commit 2; remainder is the pre-existing STA/AP path this series does not touch |
+| `modules/lib/hostap/src/drivers/driver_zephyr.c` | 347/1280 (27.1%) | `wpa_drv_zep_nan_start`/`_nan_stop`/`_event_proc_nan_cluster_join`/`_get_mac_addr` covered; schedule/ranging ops (`nan_change_config`, `nan_config_schedule`, `nan_config_peer_schedule`) are not, by design (see Open question 1) |
+| `modules/lib/hostap/src/nan/nan.c` | 62/1450 (4.3%) | Only 10/96 functions touched at all: `nan_init`, `nan_start`, `nan_stop`, `nan_deinit`, `nan_get_status`, `nan_flush`, `nan_set_cluster_id`, `nan_peer_clear_all`, plus partial hits on `nan_gen_igtk`/`nan_gen_bigtk`. The rest is discovery/NDP/pairing, out of scope for a driver-level lifecycle test |
+| `modules/hostap/src/supp_api.c` | 69/1010 (6.8%) | Only the NAN ctrl_iface commands this suite drives (`NAN_START`/`NAN_STOP`/`NAN_STATUS`/config set) |
+| `modules/hostap/src/supp_events.c` | 19/319 (6.0%) | Only the NAN cluster-join event path |
+
+The low percentages on `nan.c`/`supp_api.c`/`supp_events.c` reflect scope, not
+gaps: this suite targets the start/cluster-join/stop lifecycle on a
+dedicated management interface, not NAN discovery, data paths, pairing, or
+the unrelated STA/AP ctrl_iface surface.
 
 ## Message sequence chart
 
