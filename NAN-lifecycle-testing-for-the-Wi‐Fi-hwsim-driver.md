@@ -119,6 +119,49 @@ gaps: this suite targets the start/cluster-join/stop lifecycle on a
 dedicated management interface, not NAN discovery, data paths, pairing, or
 the unrelated STA/AP ctrl_iface surface.
 
+## Hostap dependencies
+
+This series builds on two `modules/lib/hostap` commits that are not yet
+upstream. the `hwsim` NAN support in this series is that exerciser, 
+so both need to go upstream alongside (or ahead of) this PR. 
+
+
+- **`drivers: zephyr: add get_mac_addr for NAN management interface`**
+  Without it, `wpa_drv_zep_get_mac_addr()` doesn't exist, `nan.nmi_addr`
+  stays zeroed, and the suite fails with 2 of 8 test cases failing on the
+  exact `nmi=` assertion:
+
+  ```text
+  Assertion failed at .../hwsim_nan/src/main.c:89: expect_status: (strstr(params.resp, field) is NULL)
+  Expected nmi=02:00:00:00:00:02
+   in nan_started=0
+  nmi=00:00:00:00:00:00
+  cluster_id=50:6f:9a:01:50:01
+  num_services=0
+   FAIL - test_registration_and_sta_isolation in 0.000 seconds
+  ```
+
+  (and the same mismatch in `test_sta_reregistration_preserves_nan`). The
+  bug is real and silent without this test: the status string still comes
+  back well-formed, it just reports the wrong (zero) identity.
+
+- **`NAN: fix uninitialized map pointer in nan_peer_set_sched()`**
+  Without it, the build itself fails — not a latent runtime bug, a hard
+  compile error as soon as `CONFIG_WIFI_NM_WPA_SUPPLICANT_NAN` is built at
+  `-Os` with host GCC, which this `native_sim` suite is the first thing to
+  do:
+
+  ```text
+  modules/lib/hostap/src/nan/nan.c: In function 'nan_peer_set_sched.constprop':
+  modules/lib/hostap/src/nan/nan.c:3049:35: error: 'map' may be used uninitialized in this function [-Werror=maybe-uninitialized]
+                          os_memcpy(&map->immutable, &cur->tbm, sizeof(cur->tbm));
+                                    ^
+  cc1: all warnings being treated as errors
+  ```
+
+  Generic hostap bug, unrelated to Zephyr or NAN management interfaces
+  specifically — just never built this way before.
+
 ## Message sequence chart
 
 The chart below traces `test_start_cluster_stop_restart` across every layer
